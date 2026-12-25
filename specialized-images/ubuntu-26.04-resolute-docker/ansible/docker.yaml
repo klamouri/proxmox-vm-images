@@ -54,6 +54,47 @@
           - docker-compose-plugin
         state: present
 
+    # Tools the homelab VMs need during first boot (Komodo bootstrap: jq, htpasswd;
+    # app_data ACLs: setfacl). Baked in so cloud-init does not depend on apt.
+    - name: Install first-boot tools
+      apt:
+        name:
+          - acl
+          - apache2-utils
+          - jq
+          - tmux
+          - tree
+        state: present
+
+    # Ubuntu orders cloud-final.service before apt-daily.service only. On a VM made
+    # from an older image, apt-daily-upgrade.timer fires seconds after boot and holds
+    # the dpkg lock for many minutes, so cloud-init's own package installs time out.
+    - name: Create drop-in directory for apt-daily-upgrade
+      file:
+        path: /etc/systemd/system/apt-daily-upgrade.service.d
+        state: directory
+        mode: '0755'
+
+    - name: Run unattended upgrades only after cloud-init has finished
+      copy:
+        dest: /etc/systemd/system/apt-daily-upgrade.service.d/10-after-cloud-init.conf
+        content: |
+          [Unit]
+          After=cloud-final.service
+        mode: '0644'
+
+    - name: Reload systemd units
+      systemd:
+        daemon_reload: yes
+
+    - name: Verify unattended upgrades wait for cloud-init
+      shell: systemctl show apt-daily-upgrade.service -p After --value | tr ' ' '\n' | grep -x cloud-final.service
+      changed_when: false
+
+    - name: Verify first-boot tools
+      command: which setfacl htpasswd jq tmux tree
+      changed_when: false
+
     - name: Start and enable Docker service
       systemd:
         name: docker
